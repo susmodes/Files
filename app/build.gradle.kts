@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.rezz.fileslite"
-        minSdk = 21
+        minSdk = 23
         targetSdk = 35
         versionCode = 3
         versionName = "1.2-beta"
