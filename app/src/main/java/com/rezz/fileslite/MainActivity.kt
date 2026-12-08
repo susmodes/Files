@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     }
     private var root: DocumentFile? = null
     private var current: DocumentFile? = null
+    private data class PrivEntry(val name: String, val directory: Boolean)
     private var privilegedBackend: String? = null
     private var privilegedPath: String = "/"
     private var hidden = false
@@ -72,7 +73,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }, full())
         page.addView(TextView(this).apply {
-            text = "BETA 1.2  •  FILE MANAGER"
+            text = "BETA 1.3  •  FILE MANAGER"
             textSize = 11f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
