@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.content.pm.PackageManager
+import rikka.shizuku.Shizuku
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +18,15 @@ import java.io.IOException
 
 class MainActivity : Activity() {
     private val picker = 4101
+    private val shizukuRequestCode = 9021
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == shizukuRequestCode) {
+            runOnUiThread {
+                if (grantResult == PackageManager.PERMISSION_GRANTED) showShizukuStatus()
+                else toast("Izin Shizuku ditolak")
+            }
+        }
+    }
     private var root: DocumentFile? = null
     private var current: DocumentFile? = null
     private var hidden = false
@@ -31,6 +42,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Toast.makeText(this, "beta 1.2 by rezz", Toast.LENGTH_SHORT).show()
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         buildUi()
     }
 
@@ -79,6 +91,7 @@ class MainActivity : Activity() {
             refresh()
         }, weight())
         options.addView(btn("Naik") { goUp() }, weight())
+        options.addView(btn("Shizuku / Root") { openShizukuPanel() }, weight())
         page.addView(options, full())
 
         location = TextView(this).apply {
@@ -117,6 +130,57 @@ class MainActivity : Activity() {
             setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent))
             setOnClickListener(action)
         }
+
+    private fun openShizukuPanel() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Shizuku belum aktif")
+                    .setMessage("Aktifkan layanan Shizuku terlebih dahulu. Files lite tidak akan menyalakan layanan atau meminta akses diam-diam.")
+                    .setPositiveButton("Mengerti", null)
+                    .show()
+                return
+            }
+            if (Shizuku.isPreV11()) {
+                toast("Versi Shizuku ini terlalu lama. Perbarui Shizuku.")
+                return
+            }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                showShizukuStatus()
+            } else {
+                Shizuku.requestPermission(shizukuRequestCode)
+            }
+        } catch (e: Exception) {
+            toast("Tidak dapat memeriksa Shizuku: ${e.message}")
+        }
+    }
+
+    private fun showShizukuStatus() {
+        try {
+            val uid = Shizuku.getUid()
+            val mode = when (uid) {
+                0 -> "Root (UID 0)"
+                2000 -> "ADB / Shell (UID 2000)"
+                else -> "UID $uid"
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Koneksi Shizuku aktif")
+                .setMessage(
+                    "Izin aplikasi: diberikan\nBackend terdeteksi: $mode\n\n" +
+                    "Ini memeriksa koneksi dan izin saja. Operasi file istimewa belum diaktifkan pada beta ini. " +
+                    "Akses tetap memerlukan persetujuan pengguna untuk setiap fitur."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+        } catch (e: Exception) {
+            toast("Status Shizuku tidak tersedia: ${e.message}")
+        }
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        super.onDestroy()
+    }
 
     private fun pickFolder() =
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), picker)
