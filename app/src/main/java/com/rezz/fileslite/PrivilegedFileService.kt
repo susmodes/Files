@@ -4,7 +4,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.Files
 
 class PrivilegedFileService : IPrivilegedFileService.Stub() {
     private fun checked(path: String): File {
@@ -47,7 +46,7 @@ class PrivilegedFileService : IPrivilegedFileService.Stub() {
     }
 
     private fun copyRec(src: File, dst: File) {
-        require(!Files.isSymbolicLink(src.toPath())) { "Symbolic link tidak disalin" }
+        require(src.canonicalPath == src.absolutePath) { "Symbolic link tidak disalin" }
         if (src.isDirectory) {
             require(dst.mkdirs() || dst.isDirectory) { "Gagal membuat folder tujuan" }
             src.listFiles()?.forEach { child -> copyRec(child, File(dst, child.name)) }
@@ -63,7 +62,7 @@ class PrivilegedFileService : IPrivilegedFileService.Stub() {
         val src = checked(source)
         val dst = checked(destination)
         require(src.exists() && !protected(src)) { "Sumber tidak diizinkan" }
-        require(!dst.exists() && !dst.toPath().startsWith(src.toPath())) { "Tujuan sudah ada atau berada di dalam sumber" }
+        require(!dst.exists() && !dst.path.startsWith(src.path.trimEnd(File.separatorChar) + File.separator)) { "Tujuan sudah ada atau berada di dalam sumber" }
         copyRec(src, dst)
         return true
     }
@@ -74,9 +73,7 @@ class PrivilegedFileService : IPrivilegedFileService.Stub() {
         require(src.exists() && !protected(src)) { "Sumber tidak diizinkan" }
         require(!dst.exists() && !dst.toPath().startsWith(src.toPath())) { "Tujuan sudah ada atau berada di dalam sumber" }
         dst.parentFile?.let { require(it.mkdirs() || it.isDirectory) }
-        try {
-            Files.move(src.toPath(), dst.toPath())
-        } catch (_: Exception) {
+        if (!src.renameTo(dst)) {
             copyRec(src, dst)
             if (!deleteRec(src)) {
                 deleteRec(dst)
@@ -109,8 +106,8 @@ class PrivilegedFileService : IPrivilegedFileService.Stub() {
             if (depth > 20 || results.size >= 500) return
             dir.listFiles()?.forEach { child ->
                 if (results.size >= 500) return
-                if (child.name.contains(query, ignoreCase = true)) results.add(child.absolutePath)
-                if (child.isDirectory && !Files.isSymbolicLink(child.toPath())) walk(child, depth + 1)
+                if (child.name.contains(query, ignoreCase = true)) results.add((if (child.isDirectory) "D|" else "F|") + child.absolutePath)
+                if (child.isDirectory && child.canonicalPath == child.absolutePath) walk(child, depth + 1)
             }
         }
         walk(base, 0)
