@@ -19,6 +19,9 @@ import java.io.IOException
 class MainActivity : Activity() {
     private val picker = 4101
     private val shizukuRequestCode = 9021
+    private val transferPickerRequest = 4102
+    private var pendingTransfer: DocumentFile? = null
+    private var pendingMove = false
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == shizukuRequestCode) {
             runOnUiThread {
@@ -303,41 +306,51 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun copyItem(item: DocumentFile) {
-        val destination = current ?: return toast("Folder tujuan tidak tersedia")
-        askName("Salin sebagai", item.name ?: "") { newName ->
-            try {
-                copyDocument(item, destination, newName)
-                toast("Copy berhasil")
-                refresh()
-            } catch (e: Exception) {
-                toast("Copy gagal: ${e.message}")
-            }
+    private fun copyItem(item: DocumentFile) = chooseTransferDestination(item, false)
+
+    private fun moveItem(item: DocumentFile) = chooseTransferDestination(item, true)
+
+    private fun chooseTransferDestination(item: DocumentFile, move: Boolean) {
+        pendingTransfer = item
+        pendingMove = move
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        startActivityForResult(intent, transferPickerRequest)
+    }
+
+    private fun completeTransfer(uri: Uri) {
+        val source = pendingTransfer ?: return
+        val destination = DocumentFile.fromTreeUri(this, uri) ?: return toast("Folder tujuan tidak valid")
+        if (source.uri == destination.uri) {
+            pendingTransfer = null
+            return toast("Sumber dan tujuan tidak boleh sama")
+        }
+        askName(if (pendingMove) "Pindahkan sebagai" else "Salin sebagai", source.name ?: "") { newName ->
+            val shouldMove = pendingMove
+            if (shouldMove) {
+                AlertDialog.Builder(this)
+                    .setTitle("Konfirmasi Move")
+                    .setMessage("Item akan disalin ke folder tujuan, lalu sumber dihapus. Lanjutkan?")
+                    .setNegativeButton("Batal", null)
+                    .setPositiveButton("Pindahkan") { _, _ -> runTransfer(source, destination, newName, true) }
+                    .show()
+            } else runTransfer(source, destination, newName, false)
         }
     }
 
-    private fun moveItem(item: DocumentFile) {
-        val destination = current ?: return toast("Folder tujuan tidak tersedia")
-        if (item.uri == destination.uri) return toast("Sumber dan tujuan sama")
-        askName("Pindahkan sebagai", item.name ?: "") { newName ->
-            AlertDialog.Builder(this)
-                .setTitle("Konfirmasi Move")
-                .setMessage("Item akan disalin ke folder ini lalu sumber dihapus. Lanjutkan?")
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Pindahkan") { _, _ ->
-                    try {
-                        val copied = copyDocument(item, destination, newName)
-                        if (deleteTree(item)) {
-                            toast("Move berhasil")
-                        } else {
-                            deleteTree(copied)
-                            toast("Sumber tidak terhapus; salinan dibatalkan jika memungkinkan")
-                        }
-                        refresh()
-                    } catch (e: Exception) {
-                        toast("Move gagal: ${e.message}")
-                    }
-                }.show()
+    private fun runTransfer(source: DocumentFile, destination: DocumentFile, name: String, move: Boolean) {
+        try {
+            val copied = copyDocument(source, destination, name)
+            if (move && !deleteTree(source)) {
+                deleteTree(copied)
+                toast("Sumber gagal dihapus; salinan tujuan dibersihkan jika memungkinkan")
+            } else {
+                toast(if (move) "Move berhasil" else "Copy berhasil")
+            }
+            refresh()
+        } catch (e: Exception) {
+            toast("Operasi gagal: ${e.message}")
+        } finally {
+            pendingTransfer = null
         }
     }
 
@@ -398,15 +411,19 @@ class MainActivity : Activity() {
     @Deprecated("Android system folder picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == picker && resultCode == RESULT_OK) {
+        if ((requestCode == picker || requestCode == transferPickerRequest) && resultCode == RESULT_OK) {
             val uri: Uri = data?.data ?: return
             val flags = data.flags and
                 (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             contentResolver.takePersistableUriPermission(uri, flags)
-            root = DocumentFile.fromTreeUri(this, uri)
-            current = root
-            toast("Izin folder diberikan")
-            refresh()
+            if (requestCode == picker) {
+                root = DocumentFile.fromTreeUri(this, uri)
+                current = root
+                toast("Izin folder diberikan")
+                refresh()
+            } else {
+                completeTransfer(uri)
+            }
         }
     }
 
