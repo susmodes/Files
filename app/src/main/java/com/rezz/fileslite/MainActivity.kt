@@ -3,12 +3,16 @@ package com.rezz.fileslite
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
+import rikka.shizuku.Shizuku.UserServiceArgs
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -41,6 +45,21 @@ class MainActivity : Activity() {
     private data class PrivEntry(val name: String, val directory: Boolean)
     private var privilegedBackend: String? = null
     private var privilegedPath: String = "/"
+    private var privilegedService: IPrivilegedFileService? = null
+    private val privilegedServiceArgs by lazy {
+        UserServiceArgs(ComponentName(this, PrivilegedFileService::class.java))
+            .daemon(false).processNameSuffix("fileslite").tag("fileslite-privileged").version(1)
+    }
+    private val privilegedServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            privilegedService = IPrivilegedFileService.Stub.asInterface(service)
+            runOnUiThread { refreshPrivileged() }
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            privilegedService = null
+            runOnUiThread { toast("Layanan Shizuku terputus") }
+        }
+    }
     private var hidden = false
     private var query = ""
     private lateinit var list: LinearLayout
@@ -149,7 +168,10 @@ class MainActivity : Activity() {
             if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) { toast("Izin Shizuku belum tersedia"); return }
             privilegedBackend = "Shizuku UID " + Shizuku.getUid()
             privilegedPath = "/"
-            refreshPrivileged()
+            if (privilegedService == null) {
+                toast("Menghubungkan layanan Shizuku...")
+                Shizuku.bindUserService(privilegedServiceArgs, privilegedServiceConnection)
+            } else refreshPrivileged()
         } catch (e: Exception) { toast("Shizuku gagal: " + e.message) }
     }
 
@@ -164,12 +186,32 @@ class MainActivity : Activity() {
         val backend = privilegedBackend ?: return
         Thread {
             try {
-                val command = "ls -1Ap -- " + shellQuote(path)
-                val process = if (backend.startsWith("Shizuku")) Shizuku.newProcess(arrayOf("/system/bin/sh", "-c", command), null, null) else ProcessBuilder("su", "-c", command).start()
-                val output = process.inputStream.bufferedReader().use { it.readLines() }
-                val error = process.errorStream.bufferedReader().use { it.readText() }
-                val exit = process.waitFor()
-                val entries = output.filter { it.isNotBlank() && it != "./" && it != "../" }.map { raw -> PrivEntry(raw.removeSuffix("/"), raw.endsWith("/")) }.sortedWith(compareBy<PrivEntry> { !it.directory }.thenBy { it.name.lowercase() })
+                val output: List<String>
+                val error: String
+                val exit: Int
+                if (backend.startsWith("Shizuku")) {
+                    val service = privilegedService ?: throw IOException("Layanan Shizuku belum tersambung")
+                    output = service.listDirectory(path).toList()
+                    error = ""
+                    exit = 0
+                } else {
+                    val command = "ls -1Ap -- " + shellQuote(path)
+                    val process = ProcessBuilder("su", "-c", command).start()
+                    output = process.inputStream.bufferedReader().use { it.readLines() }
+                    error = process.errorStream.bufferedReader().use { it.readText() }
+                    exit = process.waitFor()
+                }
+                val entries = output.mapNotNull { raw ->
+                    if (backend.startsWith("Shizuku")) {
+                        when {
+                            raw.startsWith("D|") -> PrivEntry(raw.substring(2), true)
+                            raw.startsWith("F|") -> PrivEntry(raw.substring(2), false)
+                            else -> null
+                        }
+                    } else if (raw.isNotBlank() && raw != "./" && raw != "../") {
+                        PrivEntry(raw.removeSuffix("/"), raw.endsWith("/"))
+                    } else null
+                }.sortedWith(compareBy<PrivEntry> { !it.directory }.thenBy { it.name.lowercase() })
                 runOnUiThread {
                     if (privilegedPath != path || privilegedBackend != backend) return@runOnUiThread
                     list.removeAllViews()
@@ -241,6 +283,12 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        try {
+            if (privilegedService != null) {
+                Shizuku.unbindUserService(privilegedServiceArgs, privilegedServiceConnection, true)
+                privilegedService = null
+            }
+        } catch (_: Exception) {}
         super.onDestroy()
     }
 
