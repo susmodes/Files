@@ -192,12 +192,17 @@ class MainActivity : Activity() {
                     val matches = if (backend.startsWith("Shizuku")) {
                         (service ?: throw IOException("Layanan Shizuku belum tersambung")).searchFiles(path, term).toList()
                     } else {
-                        val command = "find " + shellQuote(path) + " -iname " + shellQuote("*$term*") + " -print | head -n 500"
+                        val command = "find " + shellQuote(path) + " -type f -iname " + shellQuote("*$term*") + " -print | head -n 500"
                         runRoot(command).lineSequence().filter { it.isNotBlank() }.toList()
                     }
-                    matches.map { match ->
-                        val file = java.io.File(match)
-                        PrivEntry(match, file.isDirectory)
+                    matches.mapNotNull { match ->
+                        if (backend.startsWith("Shizuku")) {
+                            when {
+                                match.startsWith("D|") -> PrivEntry(match.substring(2), true)
+                                match.startsWith("F|") -> PrivEntry(match.substring(2), false)
+                                else -> null
+                            }
+                        } else PrivEntry(match, false)
                     }
                 } else {
                     val raw = if (backend.startsWith("Shizuku")) {
@@ -331,8 +336,10 @@ class MainActivity : Activity() {
             .setNegativeButton("Batal", null)
             .setPositiveButton(if (move) "Pindahkan" else "Salin") { _, _ ->
                 val destination = field.text.toString().trim()
-                if (!destination.startsWith("/") || destination == source) {
-                    toast("Path tujuan tidak valid")
+                if (!destination.startsWith("/") || destination == source ||
+                    destination.startsWith(source.trimEnd('/') + "/") ||
+                    protectedPath(destination)) {
+                    toast("Path tujuan tidak valid atau dilindungi")
                 } else if (move) {
                     AlertDialog.Builder(this).setTitle("Konfirmasi Move")
                         .setMessage("Sumber akan dipindahkan dan tidak lagi berada di lokasi awal. Lanjutkan?")
