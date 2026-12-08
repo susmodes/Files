@@ -1,19 +1,29 @@
 # Files lite Ultimate++
 
-A native Android application starter built with Kotlin.
+**Stable release: 1.4**
 
-## Beta 1.0 currently includes
-- Native Android app (not a website or WebView wrapper).
-- Android 5.0+ baseline (minSdk 21).
-- Folder selection through Android's Storage Access Framework.
-- Persisted access to the folder explicitly selected by the user.
-- Startup toast: "beta 1.0 by rezz".
-- GitHub Actions workflow to build a debug APK and upload it as an Actions artifact.
+Native Android file manager built with Kotlin.
+
+## Features
+- Browse files using the app's available storage access mode.
+- Text editor for supported text files.
+- Copy and move files and folders.
+- Search files and folders.
+- Delete files and folders with confirmation.
+- Shizuku and root backends where configured and authorized.
+- Storage Access Framework mode for user-granted access.
+
+## Compatibility
+- Minimum Android version: Android 7.0 (API 24).
+- Built with JDK 17 and Android Gradle tooling.
+- Application ID: `com.rezz.fileslite`.
 
 ## Build
-GitHub Actions uses JDK 17 and Gradle 8.9, then runs `gradle assembleDebug`.
+GitHub Actions builds the Android APK. Open the Actions page and download the artifact from the latest successful workflow run.
 
-## Not implemented yet
-Directory listing, file editing/deletion, hidden-file browsing, Shizuku/root integration, AxManager integration, and Settings Database editing are not implemented in this starter. Android restricts unrestricted access to `/`; normal access must use Android's supported APIs and user-granted permissions.
+## Safety
+Privileged file operations can modify or remove data. Review paths carefully and test with disposable files before using them on important data. Root and Shizuku access are optional and require separate authorization.
 
-The app does not request root, Device Admin, or elevated access.
+## Version
+- Version name: `1.4`
+- Version code: `6`
