@@ -26,12 +26,20 @@ class MainActivity : Activity() {
         if (requestCode == shizukuRequestCode) {
             runOnUiThread {
                 if (grantResult == PackageManager.PERMISSION_GRANTED) showShizukuStatus()
-                else toast("Izin Shizuku ditolak")
+                else {
+                    toast("Izin Shizuku ditolak")
+                    AlertDialog.Builder(this).setTitle("Shizuku ditolak")
+                        .setMessage("Kamu dapat mencoba Root atau memakai pemilih folder Android.")
+                        .setPositiveButton("Coba Root") { _, _ -> openRootBrowser() }
+                        .setNegativeButton("Nanti", null).show()
+                }
             }
         }
     }
     private var root: DocumentFile? = null
     private var current: DocumentFile? = null
+    private var privilegedBackend: String? = null
+    private var privilegedPath: String = "/"
     private var hidden = false
     private var query = ""
     private lateinit var list: LinearLayout
@@ -47,6 +55,7 @@ class MainActivity : Activity() {
         Toast.makeText(this, "beta 1.2 by rezz", Toast.LENGTH_SHORT).show()
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         buildUi()
+        openShizukuPanel()
     }
 
     private fun buildUi() {
@@ -134,13 +143,61 @@ class MainActivity : Activity() {
             setOnClickListener(action)
         }
 
+    private fun activateShizukuBrowser() {
+        try {
+            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) { toast("Izin Shizuku belum tersedia"); return }
+            privilegedBackend = "Shizuku UID " + Shizuku.getUid()
+            privilegedPath = "/"
+            refreshPrivileged()
+        } catch (e: Exception) { toast("Shizuku gagal: " + e.message) }
+    }
+
+    private fun openRootBrowser() { privilegedBackend = "Root"; privilegedPath = "/"; refreshPrivileged() }
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    private fun refreshPrivileged() {
+        list.removeAllViews()
+        location.text = "LOKASI  " + privilegedPath + "  •  " + privilegedBackend
+        list.addView(info("Memuat direktori..."))
+        val path = privilegedPath
+        val backend = privilegedBackend ?: return
+        Thread {
+            try {
+                val command = "ls -1Ap -- " + shellQuote(path)
+                val process = if (backend.startsWith("Shizuku")) Shizuku.newProcess(arrayOf("/system/bin/sh", "-c", command), null, null) else ProcessBuilder("su", "-c", command).start()
+                val output = process.inputStream.bufferedReader().use { it.readLines() }
+                val error = process.errorStream.bufferedReader().use { it.readText() }
+                val exit = process.waitFor()
+                val entries = output.filter { it.isNotBlank() && it != "./" && it != "../" }.map { raw -> PrivEntry(raw.removeSuffix("/"), raw.endsWith("/")) }.sortedWith(compareBy<PrivEntry> { !it.directory }.thenBy { it.name.lowercase() })
+                runOnUiThread {
+                    if (privilegedPath != path || privilegedBackend != backend) return@runOnUiThread
+                    list.removeAllViews()
+                    if (exit != 0) list.addView(info("Tidak dapat membaca direktori ini. " + error.take(180)))
+                    else if (entries.isEmpty()) list.addView(info("Direktori kosong atau tidak ada item yang dapat ditampilkan."))
+                    else entries.forEach { entry ->
+                        val row = TextView(this).apply {
+                            text = (if (entry.directory) "📁  " else "📄  ") + entry.name
+                            textSize = 15f; setTextColor(ink); setPadding(14, 14, 10, 14); setBackgroundColor(surface)
+                            setOnClickListener {
+                                if (entry.directory) { privilegedPath = if (privilegedPath == "/") "/" + entry.name else privilegedPath + "/" + entry.name; refreshPrivileged() }
+                                else AlertDialog.Builder(this@MainActivity).setTitle(entry.name).setMessage("File terdeteksi. Pratinjau dan operasi modifikasi istimewa belum diaktifkan.").setPositiveButton("OK", null).show()
+                            }
+                        }
+                        list.addView(row, full().apply { bottomMargin = 4 })
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { list.removeAllViews(); list.addView(info("Akses gagal: " + e.message)) } }
+        }.start()
+    }
+
     private fun openShizukuPanel() {
         try {
             if (!Shizuku.pingBinder()) {
                 AlertDialog.Builder(this)
                     .setTitle("Shizuku belum aktif")
                     .setMessage("Aktifkan layanan Shizuku terlebih dahulu. Files lite tidak akan menyalakan layanan atau meminta akses diam-diam.")
-                    .setPositiveButton("Mengerti", null)
+                    .setPositiveButton("Coba Root") { _, _ -> openRootBrowser() }
+                    .setNegativeButton("Nanti", null)
                     .show()
                 return
             }
@@ -173,7 +230,8 @@ class MainActivity : Activity() {
                     "Ini memeriksa koneksi dan izin saja. Operasi file istimewa belum diaktifkan pada beta ini. " +
                     "Akses tetap memerlukan persetujuan pengguna untuk setiap fitur."
                 )
-                .setPositiveButton("OK", null)
+                .setPositiveButton("Buka /") { _, _ -> activateShizukuBrowser() }
+                .setNegativeButton("Batal", null)
                 .show()
         } catch (e: Exception) {
             toast("Status Shizuku tidak tersedia: ${e.message}")
@@ -189,6 +247,7 @@ class MainActivity : Activity() {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), picker)
 
     private fun refresh() {
+        if (privilegedBackend != null) { refreshPrivileged(); return }
         list.removeAllViews()
         val dir = current
         if (dir == null) {
@@ -399,6 +458,13 @@ class MainActivity : Activity() {
         ) "text/plain" else "application/octet-stream"
 
     private fun goUp() {
+        if (privilegedBackend != null) {
+            if (privilegedPath != "/") {
+                privilegedPath = privilegedPath.substringBeforeLast('/', "").ifEmpty { "/" }
+                refreshPrivileged()
+            } else toast("Sudah di direktori /")
+            return
+        }
         val parent = current?.parentFile
         if (parent != null) {
             current = parent
