@@ -3,37 +3,56 @@ package com.rezz.fileslite
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.documentfile.provider.DocumentFile
+import java.io.IOException
 
 class MainActivity : Activity() {
     private val picker = 4101
     private var root: DocumentFile? = null
     private var current: DocumentFile? = null
     private var hidden = false
+    private var query = ""
     private lateinit var list: LinearLayout
     private lateinit var location: TextView
+    private lateinit var search: EditText
+
+    private val ink = Color.rgb(31, 41, 55)
+    private val accent = Color.rgb(37, 99, 235)
+    private val surface = Color.WHITE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Toast.makeText(this, "beta 1.1 by rezz", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "beta 1.2 by rezz", Toast.LENGTH_SHORT).show()
+        buildUi()
+    }
+
+    private fun buildUi() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 20, 16, 12)
+            setPadding(16, 18, 16, 12)
+            setBackgroundColor(Color.rgb(245, 247, 251))
         }
         page.addView(TextView(this).apply {
             text = "Files lite Ultimate++"
             textSize = 24f
+            setTextColor(ink)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
         }, full())
         page.addView(TextView(this).apply {
-            text = "Beta 1.1 • File Manager"
+            text = "BETA 1.2  •  FILE MANAGER"
+            textSize = 11f
+            setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
-            setPadding(0, 4, 0, 12)
+            setPadding(0, 4, 0, 14)
         }, full())
 
         val top = LinearLayout(this)
@@ -41,6 +60,17 @@ class MainActivity : Activity() {
         top.addView(btn("Folder baru") { createItem(true) }, weight())
         top.addView(btn("File baru") { createItem(false) }, weight())
         page.addView(top, full())
+
+        search = EditText(this).apply {
+            hint = "Cari file atau folder..."
+            singleLine = true
+            textSize = 14f
+            setPadding(14, 8, 14, 8)
+            setBackgroundColor(surface)
+            addTextChangedListener(SimpleTextWatcher { query = it.trim(); refresh() })
+        }
+        val searchParams = full().apply { topMargin = 8; bottomMargin = 4 }
+        page.addView(search, searchParams)
 
         val options = LinearLayout(this)
         options.addView(btn("Hidden: OFF") {
@@ -51,15 +81,25 @@ class MainActivity : Activity() {
         options.addView(btn("Naik") { goUp() }, weight())
         page.addView(options, full())
 
-        location = TextView(this).apply { setPadding(0, 12, 0, 8) }
+        location = TextView(this).apply {
+            setTextColor(ink)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(4, 12, 4, 8)
+        }
         page.addView(location, full())
+
         val scroll = ScrollView(this)
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         scroll.addView(list)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         page.addView(TextView(this).apply {
-            text = "Akses terbatas pada folder yang kamu izinkan melalui Android. Akses seluruh / tidak tersedia tanpa hak sistem."
-            textSize = 11f
+            text = "Akses mengikuti izin folder Android yang kamu berikan. Akses / penuh memerlukan hak sistem."
+            textSize = 10f
+            setTextColor(Color.GRAY)
+            setPadding(2, 8, 2, 0)
         }, full())
         setContentView(page)
         refresh()
@@ -67,8 +107,16 @@ class MainActivity : Activity() {
 
     private fun full() = LinearLayout.LayoutParams(-1, -2)
     private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
-    private fun btn(label: String, action: (android.view.View) -> Unit) =
-        Button(this).apply { text = label; textSize = 11f; setOnClickListener(action) }
+
+    private fun btn(label: String, action: (View) -> Unit) =
+        Button(this).apply {
+            text = label
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent))
+            setOnClickListener(action)
+        }
 
     private fun pickFolder() =
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), picker)
@@ -78,53 +126,63 @@ class MainActivity : Activity() {
         val dir = current
         if (dir == null) {
             location.text = "Pilih folder untuk mulai"
-            list.addView(TextView(this).apply { text = "Belum ada folder dipilih." })
+            list.addView(info("Belum ada folder dipilih."))
             return
         }
-        location.text = dir.name ?: "Folder terpilih"
+        location.text = "LOKASI  /  " + (dir.name ?: "Folder terpilih")
         val entries = dir.listFiles()
             .filter { hidden || !(it.name ?: "").startsWith(".") }
+            .filter { query.isBlank() || (it.name ?: "").contains(query, ignoreCase = true) }
             .sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name ?: "" })
-        if (entries.isEmpty()) list.addView(TextView(this).apply { text = "Folder kosong." })
-        entries.forEach { item ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(6, 8, 6, 8)
-            }
-            row.addView(TextView(this).apply {
-                text = (if (item.isDirectory) "📁 " else "📄 ") + (item.name ?: "(tanpa nama)")
-                textSize = 16f
-                setOnClickListener {
-                    if (item.isDirectory) { current = item; refresh() }
-                    else AlertDialog.Builder(this@MainActivity)
-                        .setTitle(item.name ?: "File")
-                        .setMessage("Ukuran: ${item.length()} byte\nTipe: ${item.type ?: "tidak diketahui"}")
-                        .setPositiveButton("OK", null).show()
-                }
-            }, full())
-            val actions = LinearLayout(this)
-            actions.addView(btn("Rename") { rename(item) }, weight())
-            actions.addView(btn("Hapus") {
-                AlertDialog.Builder(this).setTitle("Hapus item?")
-                    .setMessage("Hapus ${item.name}? Tindakan ini tidak selalu bisa dibatalkan.")
-                    .setNegativeButton("Batal", null)
-                    .setPositiveButton("Hapus") { _, _ ->
-                        toast(if (item.delete()) "Item dihapus" else "Gagal menghapus")
-                        refresh()
-                    }.show()
-            }, weight())
-            row.addView(actions, full())
-            list.addView(row, full())
-            list.addView(android.view.View(this).apply {
-                setBackgroundColor(0xFFDDDDDD.toInt())
-            }, LinearLayout.LayoutParams(-1, 1))
+
+        if (entries.isEmpty()) {
+            list.addView(info(if (query.isBlank()) "Folder kosong." else "Tidak ada hasil pencarian."))
         }
+        entries.forEach { item ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(12, 10, 12, 10)
+                setBackgroundColor(surface)
+            }
+            val name = TextView(this).apply {
+                text = (if (item.isDirectory) "📁  " else "📄  ") + (item.name ?: "(tanpa nama)")
+                textSize = 15f
+                setTextColor(ink)
+                setPadding(2, 4, 2, 8)
+                setOnClickListener {
+                    if (item.isDirectory) {
+                        current = item
+                        search.setText("")
+                        refresh()
+                    } else editFile(item)
+                }
+            }
+            card.addView(name, full())
+            val row1 = LinearLayout(this)
+            row1.addView(btn("Edit") { if (item.isFile) editFile(item) else toast("Pilih folder untuk membukanya") }, weight())
+            row1.addView(btn("Copy") { copyItem(item) }, weight())
+            row1.addView(btn("Move") { moveItem(item) }, weight())
+            card.addView(row1, full())
+            val row2 = LinearLayout(this)
+            row2.addView(btn("Rename") { rename(item) }, weight())
+            row2.addView(btn("Hapus") { confirmDelete(item) }, weight())
+            card.addView(row2, full())
+            val params = full().apply { bottomMargin = 8 }
+            list.addView(card, params)
+        }
+    }
+
+    private fun info(message: String) = TextView(this).apply {
+        text = message
+        textSize = 14f
+        setTextColor(Color.GRAY)
+        setPadding(12, 20, 12, 20)
     }
 
     private fun createItem(folder: Boolean) {
         val dir = current ?: return toast("Pilih folder terlebih dahulu")
         askName(if (folder) "Nama folder baru" else "Nama file baru") { name ->
-            val made = if (folder) dir.createDirectory(name) else dir.createFile("text/plain", name)
+            val made = if (folder) dir.createDirectory(name) else dir.createFile(mimeFor(name), name)
             toast(if (made != null) "Berhasil dibuat" else "Gagal membuat item")
             refresh()
         }
@@ -143,15 +201,132 @@ class MainActivity : Activity() {
             .setPositiveButton("Simpan") { _, _ ->
                 val value = field.text.toString().trim()
                 if (value.isNotEmpty() && value != "." && value != ".." &&
-                    !value.contains("/") && !value.contains("\\") ) done(value)
-                else toast("Nama tidak valid")
+                    !value.contains("/") && !value.contains("\\")
+                ) done(value) else toast("Nama tidak valid")
             }.show()
     }
 
+    private fun editFile(file: DocumentFile) {
+        if (!file.isFile) return toast("Hanya file yang bisa diedit")
+        try {
+            val input = contentResolver.openInputStream(file.uri)
+                ?: return toast("File tidak bisa dibaca")
+            val text = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (text.length > 500_000) return toast("File terlalu besar untuk editor teks beta")
+            val editor = EditText(this).apply {
+                setText(text)
+                gravity = Gravity.TOP
+                textSize = 14f
+                minLines = 10
+                setPadding(12, 10, 12, 10)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Edit: ${file.name}")
+                .setView(ScrollView(this).apply { addView(editor) })
+                .setNegativeButton("Batal", null)
+                .setNeutralButton("Simpan") { _, _ ->
+                    try {
+                        contentResolver.openOutputStream(file.uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use {
+                            it.write(editor.text.toString())
+                        } ?: throw IOException("Tidak bisa menulis file")
+                        toast("File berhasil disimpan")
+                    } catch (e: Exception) {
+                        toast("Gagal menyimpan: ${e.message}")
+                    }
+                }.show()
+        } catch (e: Exception) {
+            toast("Tidak dapat membuka sebagai teks: ${e.message}")
+        }
+    }
+
+    private fun copyItem(item: DocumentFile) {
+        val destination = current ?: return toast("Folder tujuan tidak tersedia")
+        askName("Salin sebagai", item.name ?: "") { newName ->
+            try {
+                copyDocument(item, destination, newName)
+                toast("Copy berhasil")
+                refresh()
+            } catch (e: Exception) {
+                toast("Copy gagal: ${e.message}")
+            }
+        }
+    }
+
+    private fun moveItem(item: DocumentFile) {
+        val destination = current ?: return toast("Folder tujuan tidak tersedia")
+        if (item.uri == destination.uri) return toast("Sumber dan tujuan sama")
+        askName("Pindahkan sebagai", item.name ?: "") { newName ->
+            AlertDialog.Builder(this)
+                .setTitle("Konfirmasi Move")
+                .setMessage("Item akan disalin ke folder ini lalu sumber dihapus. Lanjutkan?")
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Pindahkan") { _, _ ->
+                    try {
+                        val copied = copyDocument(item, destination, newName)
+                        if (deleteTree(item)) {
+                            toast("Move berhasil")
+                        } else {
+                            deleteTree(copied)
+                            toast("Sumber tidak terhapus; salinan dibatalkan jika memungkinkan")
+                        }
+                        refresh()
+                    } catch (e: Exception) {
+                        toast("Move gagal: ${e.message}")
+                    }
+                }.show()
+        }
+    }
+
+    private fun copyDocument(source: DocumentFile, parent: DocumentFile, name: String): DocumentFile {
+        if (source.isDirectory) {
+            val target = parent.createDirectory(name) ?: throw IOException("Nama tujuan sudah ada atau tidak diizinkan")
+            source.listFiles().forEach { child ->
+                copyDocument(child, target, child.name ?: "item")
+            }
+            return target
+        }
+        val target = parent.createFile(source.type ?: mimeFor(name), name)
+            ?: throw IOException("Tidak bisa membuat file tujuan")
+        contentResolver.openInputStream(source.uri).use { input ->
+            if (input == null) throw IOException("Tidak bisa membaca sumber")
+            contentResolver.openOutputStream(target.uri, "w").use { output ->
+                if (output == null) throw IOException("Tidak bisa menulis tujuan")
+                input.copyTo(output)
+            }
+        }
+        return target
+    }
+
+    private fun deleteTree(item: DocumentFile): Boolean {
+        if (item.isDirectory) {
+            item.listFiles().forEach { if (!deleteTree(it)) return false }
+        }
+        return item.delete()
+    }
+
+    private fun confirmDelete(item: DocumentFile) {
+        AlertDialog.Builder(this).setTitle("Hapus item?")
+            .setMessage("Hapus ${item.name}? Tindakan ini tidak selalu bisa dibatalkan.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus") { _, _ ->
+                toast(if (deleteTree(item)) "Item dihapus" else "Gagal menghapus")
+                refresh()
+            }.show()
+    }
+
+    private fun mimeFor(name: String): String =
+        if (name.endsWith(".txt", true) || name.endsWith(".log", true) ||
+            name.endsWith(".json", true) || name.endsWith(".xml", true) ||
+            name.endsWith(".sh", true) || name.endsWith(".kt", true) ||
+            name.endsWith(".md", true) || name.endsWith(".properties", true)
+        ) "text/plain" else "application/octet-stream"
+
     private fun goUp() {
         val parent = current?.parentFile
-        if (parent != null) { current = parent; refresh() }
-        else toast("Sudah di folder teratas yang dipilih")
+        if (parent != null) {
+            current = parent
+            refresh()
+        } else toast("Sudah di folder teratas yang dipilih")
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -176,4 +351,12 @@ class MainActivity : Activity() {
         if (now != null && root != null && now.uri != root!!.uri) goUp()
         else super.onBackPressed()
     }
+}
+
+private class SimpleTextWatcher(val changed: (String) -> Unit) : android.text.TextWatcher {
+    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+        changed(s?.toString() ?: "")
+    }
+    override fun afterTextChanged(s: android.text.Editable?) {}
 }
