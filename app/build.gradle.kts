@@ -11,8 +11,8 @@ android {
         applicationId = "com.rezz.fileslite"
         minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0-beta"
+        versionCode = 2
+        versionName = "1.1-beta"
     }
 
     compileOptions {
@@ -23,4 +23,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }
