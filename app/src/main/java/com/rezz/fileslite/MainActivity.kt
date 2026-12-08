@@ -78,7 +78,7 @@ class MainActivity : Activity() {
 
         search = EditText(this).apply {
             hint = "Cari file atau folder..."
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
             setPadding(14, 8, 14, 8)
             setBackgroundColor(surface)
