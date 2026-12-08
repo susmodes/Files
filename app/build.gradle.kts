@@ -7,6 +7,10 @@ android {
     namespace = "com.rezz.fileslite"
     compileSdk = 35
 
+    buildFeatures {
+        aidl = true
+    }
+
     defaultConfig {
         applicationId = "com.rezz.fileslite"
         minSdk = 24
