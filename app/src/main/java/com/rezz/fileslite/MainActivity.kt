@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     }
     private var root: DocumentFile? = null
     private var current: DocumentFile? = null
-    private data class PrivEntry(val name: String, val directory: Boolean)
+    private data class PrivEntry(val path: String, val directory: Boolean) { val name: String get() = path.substringAfterLast('/').ifEmpty { "/" } }
     private var privilegedBackend: String? = null
     private var privilegedPath: String = "/"
     private var privilegedService: IPrivilegedFileService? = null
@@ -72,7 +72,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Toast.makeText(this, "beta 1.2 by rezz", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "beta 1.4 by rezz", Toast.LENGTH_SHORT).show()
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         buildUi()
         openShizukuPanel()
@@ -92,7 +92,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }, full())
         page.addView(TextView(this).apply {
-            text = "BETA 1.3  •  FILE MANAGER"
+            text = "BETA 1.4  •  FILE MANAGER"
             textSize = 11f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
@@ -184,53 +184,201 @@ class MainActivity : Activity() {
         list.addView(info("Memuat direktori..."))
         val path = privilegedPath
         val backend = privilegedBackend ?: return
+        val term = query
         Thread {
             try {
-                val output: List<String>
-                val error: String
-                val exit: Int
-                if (backend.startsWith("Shizuku")) {
-                    val service = privilegedService ?: throw IOException("Layanan Shizuku belum tersambung")
-                    output = service.listDirectory(path).toList()
-                    error = ""
-                    exit = 0
+                val service = privilegedService
+                val entries = if (term.isNotBlank()) {
+                    val matches = if (backend.startsWith("Shizuku")) {
+                        (service ?: throw IOException("Layanan Shizuku belum tersambung")).searchFiles(path, term).toList()
+                    } else {
+                        val command = "find " + shellQuote(path) + " -iname " + shellQuote("*$term*") + " -print | head -n 500"
+                        runRoot(command).lineSequence().filter { it.isNotBlank() }.toList()
+                    }
+                    matches.map { match ->
+                        val file = java.io.File(match)
+                        PrivEntry(match, file.isDirectory)
+                    }
                 } else {
-                    val command = "ls -1Ap -- " + shellQuote(path)
-                    val process = ProcessBuilder("su", "-c", command).start()
-                    output = process.inputStream.bufferedReader().use { it.readLines() }
-                    error = process.errorStream.bufferedReader().use { it.readText() }
-                    exit = process.waitFor()
-                }
-                val entries = output.mapNotNull { raw ->
-                    if (backend.startsWith("Shizuku")) {
-                        when {
-                            raw.startsWith("D|") -> PrivEntry(raw.substring(2), true)
-                            raw.startsWith("F|") -> PrivEntry(raw.substring(2), false)
-                            else -> null
-                        }
-                    } else if (raw.isNotBlank() && raw != "./" && raw != "../") {
-                        PrivEntry(raw.removeSuffix("/"), raw.endsWith("/"))
-                    } else null
+                    val raw = if (backend.startsWith("Shizuku")) {
+                        (service ?: throw IOException("Layanan Shizuku belum tersambung")).listDirectory(path).toList()
+                    } else {
+                        runRoot("ls -1Ap -- " + shellQuote(path)).lineSequence().filter { it.isNotBlank() }.toList()
+                    }
+                    raw.mapNotNull { item ->
+                        if (backend.startsWith("Shizuku")) {
+                            when {
+                                item.startsWith("D|") -> PrivEntry(joinPath(path, item.substring(2)), true)
+                                item.startsWith("F|") -> PrivEntry(joinPath(path, item.substring(2)), false)
+                                else -> null
+                            }
+                        } else if (item != "./" && item != "../") {
+                            PrivEntry(joinPath(path, item.removeSuffix("/")), item.endsWith("/"))
+                        } else null
+                    }
                 }.sortedWith(compareBy<PrivEntry> { !it.directory }.thenBy { it.name.lowercase() })
                 runOnUiThread {
-                    if (privilegedPath != path || privilegedBackend != backend) return@runOnUiThread
+                    if (privilegedPath != path || privilegedBackend != backend || query != term) return@runOnUiThread
                     list.removeAllViews()
-                    if (exit != 0) list.addView(info("Tidak dapat membaca direktori ini. " + error.take(180)))
-                    else if (entries.isEmpty()) list.addView(info("Direktori kosong atau tidak ada item yang dapat ditampilkan."))
-                    else entries.forEach { entry ->
-                        val row = TextView(this).apply {
-                            text = (if (entry.directory) "📁  " else "📄  ") + entry.name
-                            textSize = 15f; setTextColor(ink); setPadding(14, 14, 10, 14); setBackgroundColor(surface)
+                    if (entries.isEmpty()) list.addView(info(if (term.isBlank()) "Direktori kosong." else "Tidak ada hasil pencarian."))
+                    entries.forEach { entry ->
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(12, 8, 12, 8)
+                            setBackgroundColor(surface)
+                        }
+                        val name = TextView(this).apply {
+                            text = (if (entry.directory) "📁  " else "📄  ") + entry.name + if (term.isNotBlank()) "\n" + entry.path else ""
+                            textSize = 14f
+                            setTextColor(ink)
+                            setPadding(2, 6, 2, 8)
                             setOnClickListener {
-                                if (entry.directory) { privilegedPath = if (privilegedPath == "/") "/" + entry.name else privilegedPath + "/" + entry.name; refreshPrivileged() }
-                                else AlertDialog.Builder(this@MainActivity).setTitle(entry.name).setMessage("File terdeteksi. Pratinjau dan operasi modifikasi istimewa belum diaktifkan.").setPositiveButton("OK", null).show()
+                                if (entry.directory) {
+                                    privilegedPath = entry.path
+                                    search.setText("")
+                                    refreshPrivileged()
+                                } else editPrivilegedFile(entry.path)
                             }
                         }
-                        list.addView(row, full().apply { bottomMargin = 4 })
+                        card.addView(name, full())
+                        val actions = LinearLayout(this)
+                        if (!entry.directory) actions.addView(btn("Edit") { editPrivilegedFile(entry.path) }, weight())
+                        actions.addView(btn("Copy") { transferPrivileged(entry.path, false) }, weight())
+                        actions.addView(btn("Move") { transferPrivileged(entry.path, true) }, weight())
+                        actions.addView(btn("Hapus") { confirmPrivilegedDelete(entry.path) }, weight())
+                        card.addView(actions, full())
+                        list.addView(card, full().apply { bottomMargin = 6 })
                     }
                 }
-            } catch (e: Exception) { runOnUiThread { list.removeAllViews(); list.addView(info("Akses gagal: " + e.message)) } }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    list.removeAllViews()
+                    list.addView(info("Akses gagal: " + (e.message ?: "kesalahan tidak diketahui")))
+                }
+            }
         }.start()
+    }
+
+    private fun joinPath(parent: String, child: String): String =
+        if (parent == "/") "/$child" else parent.trimEnd('/') + "/" + child
+
+    private fun runRoot(command: String): String {
+        val process = ProcessBuilder("su", "-c", command).start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val error = process.errorStream.bufferedReader().use { it.readText() }
+        val code = process.waitFor()
+        if (code != 0) throw IOException(error.ifBlank { "Perintah gagal (kode $code)" })
+        return output
+    }
+
+    private fun protectedPath(path: String): Boolean {
+        val normalized = java.io.File(path).canonicalPath
+        val blocked = listOf("/", "/system", "/vendor", "/product", "/system_ext", "/data", "/metadata", "/apex", "/proc", "/sys", "/dev")
+        return blocked.any { normalized == it || normalized.startsWith("$it/") }
+    }
+
+    private fun editPrivilegedFile(path: String) {
+        Thread {
+            try {
+                val content = if (privilegedBackend?.startsWith("Shizuku") == true) {
+                    (privilegedService ?: throw IOException("Layanan Shizuku terputus")).readText(path)
+                } else runRoot("cat -- " + shellQuote(path))
+                runOnUiThread {
+                    val editor = EditText(this).apply {
+                        setText(content)
+                        gravity = Gravity.TOP
+                        textSize = 14f
+                        minLines = 10
+                        setPadding(12, 10, 12, 10)
+                    }
+                    AlertDialog.Builder(this).setTitle("Editor: ${path.substringAfterLast('/')}")
+                        .setView(ScrollView(this).apply { addView(editor) })
+                        .setNegativeButton("Batal", null)
+                        .setPositiveButton("Simpan") { _, _ ->
+                            val updated = editor.text.toString()
+                            Thread {
+                                try {
+                                    if (privilegedBackend?.startsWith("Shizuku") == true) {
+                                        (privilegedService ?: throw IOException("Layanan Shizuku terputus")).writeText(path, updated)
+                                    } else {
+                                        require(!protectedPath(path)) { "Lokasi sistem dilindungi" }
+                                        val encoded = android.util.Base64.encodeToString(updated.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                                        runRoot("printf '%s' " + shellQuote(encoded) + " | base64 -d > " + shellQuote(path))
+                                    }
+                                    runOnUiThread { toast("File berhasil disimpan") }
+                                } catch (e: Exception) {
+                                    runOnUiThread { toast("Gagal menyimpan: ${e.message}") }
+                                }
+                            }.start()
+                        }.show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Tidak bisa membuka file teks: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun transferPrivileged(source: String, move: Boolean) {
+        if (protectedPath(source)) return toast("Lokasi sistem dilindungi")
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            setText(joinPath(privilegedPath, java.io.File(source).name))
+            hint = "Path tujuan lengkap"
+        }
+        AlertDialog.Builder(this).setTitle(if (move) "Pindahkan ke" else "Salin ke")
+            .setMessage("Masukkan path tujuan lengkap, termasuk nama file/folder.")
+            .setView(field)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton(if (move) "Pindahkan" else "Salin") { _, _ ->
+                val destination = field.text.toString().trim()
+                if (!destination.startsWith("/") || destination == source) {
+                    toast("Path tujuan tidak valid")
+                } else if (move) {
+                    AlertDialog.Builder(this).setTitle("Konfirmasi Move")
+                        .setMessage("Sumber akan dipindahkan dan tidak lagi berada di lokasi awal. Lanjutkan?")
+                        .setNegativeButton("Batal", null)
+                        .setPositiveButton("Ya, pindahkan") { _, _ -> performPrivilegedTransfer(source, destination, true) }
+                        .show()
+                } else performPrivilegedTransfer(source, destination, false)
+            }.show()
+    }
+
+    private fun performPrivilegedTransfer(source: String, destination: String, move: Boolean) {
+        Thread {
+            try {
+                if (privilegedBackend?.startsWith("Shizuku") == true) {
+                    val service = privilegedService ?: throw IOException("Layanan Shizuku terputus")
+                    if (move) service.movePath(source, destination) else service.copyPath(source, destination)
+                } else {
+                    require(!protectedPath(source)) { "Sumber berada di lokasi sistem yang dilindungi" }
+                    require(!protectedPath(destination)) { "Tujuan berada di lokasi sistem yang dilindungi" }
+                    val command = (if (move) "mv" else "cp -a") + " -- " + shellQuote(source) + " " + shellQuote(destination)
+                    runRoot(command)
+                }
+                runOnUiThread { toast(if (move) "Move berhasil" else "Copy berhasil"); refreshPrivileged() }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Operasi gagal: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun confirmPrivilegedDelete(path: String) {
+        if (protectedPath(path)) return toast("Direktori sistem penting dilindungi")
+        AlertDialog.Builder(this).setTitle("Hapus item?")
+            .setMessage("Hapus permanen ${path.substringAfterLast('/')}? Tindakan ini tidak dapat dibatalkan.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus") { _, _ ->
+                Thread {
+                    try {
+                        if (privilegedBackend?.startsWith("Shizuku") == true) {
+                            (privilegedService ?: throw IOException("Layanan Shizuku terputus")).deletePath(path)
+                        } else runRoot("rm -rf -- " + shellQuote(path))
+                        runOnUiThread { toast("Item dihapus"); refreshPrivileged() }
+                    } catch (e: Exception) {
+                        runOnUiThread { toast("Gagal menghapus: ${e.message}") }
+                    }
+                }.start()
+            }.show()
     }
 
     private fun openShizukuPanel() {
